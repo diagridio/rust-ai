@@ -40,6 +40,12 @@ const API_TOKEN_HEADER: &str = "dapr-api-token";
 /// # Ok(())
 /// # }
 /// ```
+///
+/// When the endpoint needs TLS and the process has no rustls crypto provider
+/// yet, this installs aws-lc-rs as the process default, for post-quantum key
+/// exchange. A provider the application installed first is left in place, and
+/// the relay uses it instead, with a warning if it has no post-quantum key
+/// exchange.
 pub async fn workflow_client() -> dapr::workflow::Result<WorkflowClient> {
     let token = std::env::var(DAPR_API_TOKEN_ENV)
         .ok()
@@ -93,6 +99,31 @@ fn route(address: &str, token: Option<&str>) -> dapr::workflow::Result<Route> {
     })
 }
 
+/// Make aws-lc-rs the process's rustls provider, so the relay's TLS uses the
+/// hybrid post-quantum key exchange X25519MLKEM768, offered first.
+///
+/// Our `tls-aws-lc` feature on tonic is not enough by itself: the `dapr` crate
+/// (through `dapr-durabletask`) turns on tonic's `tls-ring` as well, and when
+/// both are on and no provider is installed, tonic picks ring, which has no
+/// post-quantum key exchange. If the application has already installed a
+/// provider, that one stays: this only fills the gap, and warns when that
+/// provider leaves the relay on classical key exchange.
+fn post_quantum_tls() {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let post_quantum = rustls::crypto::CryptoProvider::get_default().is_some_and(|provider| {
+        provider
+            .kx_groups
+            .iter()
+            .any(|group| group.name() == rustls::NamedGroup::X25519MLKEM768)
+    });
+    if !post_quantum {
+        log::warn!(
+            "the installed rustls crypto provider has no X25519MLKEM768, so the \
+             relay's TLS uses classical key exchange only"
+        );
+    }
+}
+
 /// Listen on a free loopback port and forward every request to `upstream`,
 /// with `token` added as `dapr-api-token`. Returns the address to dial.
 ///
@@ -107,6 +138,8 @@ async fn start_relay(
     let mut endpoint = Endpoint::from_shared(upstream.clone())
         .map_err(|e| WorkflowError::InvalidAddress(format!("{upstream}: {e}")))?;
     if let Some(tls) = tls {
+        // Before `tls_config`, which is where tonic picks the crypto provider.
+        post_quantum_tls();
         endpoint = endpoint
             .tls_config(tls)
             .map_err(|e| WorkflowError::ConnectionFailed(format!("{upstream}: {e}")))?;
@@ -259,6 +292,10 @@ mod tests {
             let (reporter, health) = tonic_health::server::health_reporter();
             let mut server = Server::builder();
             if let Some(identity) = identity {
+                // tonic's server TLS takes rustls's process provider, and with
+                // ring and aws-lc-rs both compiled in (see `post_quantum_tls`)
+                // rustls panics rather than pick one itself.
+                post_quantum_tls();
                 server = server
                     .tls_config(ServerTlsConfig::new().identity(identity))
                     .unwrap();
@@ -305,16 +342,22 @@ mod tests {
             assert_eq!(reply.status(), ServingStatus::Serving);
         }
 
+        /// A self-signed certificate for `localhost`, and a client TLS config
+        /// that trusts it.
+        fn localhost_cert() -> (rcgen::CertifiedKey<rcgen::KeyPair>, ClientTlsConfig) {
+            let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+            let tls = ClientTlsConfig::new()
+                .ca_certificate(Certificate::from_pem(cert.cert.pem()))
+                .domain_name("localhost");
+            (cert, tls)
+        }
+
         #[tokio::test]
         async fn tls_relay_adds_the_token_and_streams() {
-            let cert = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
-            let cert_pem = cert.cert.pem();
-            let key_pem = cert.signing_key.serialize_pem();
-            let (address, _reporter) = sidecar(Some(Identity::from_pem(&cert_pem, &key_pem))).await;
+            let (cert, tls) = localhost_cert();
+            let identity = Identity::from_pem(cert.cert.pem(), cert.signing_key.serialize_pem());
+            let (address, _reporter) = sidecar(Some(identity)).await;
 
-            let tls = ClientTlsConfig::new()
-                .ca_certificate(Certificate::from_pem(&cert_pem))
-                .domain_name("localhost");
             let relay = start_relay(format!("https://{address}"), Some(tls), Some(TOKEN.into()))
                 .await
                 .unwrap();
@@ -340,6 +383,55 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert_eq!(first.status(), ServingStatus::Serving);
+        }
+
+        /// The relay's TLS uses the hybrid post-quantum key exchange, offered in
+        /// the first ClientHello. Both ways this regresses show up here as
+        /// X25519: ring cannot do X25519MLKEM768 at all, and without
+        /// `prefer-post-quantum` the server takes the X25519 share offered first.
+        #[tokio::test]
+        async fn tls_relay_offers_post_quantum_key_exchange_first() {
+            use std::sync::Arc;
+
+            use rustls::pki_types::PrivateKeyDer;
+            use rustls::{HandshakeKind, NamedGroup, ServerConfig};
+
+            let (cert, tls) = localhost_cert();
+            let key = PrivateKeyDer::Pkcs8(cert.signing_key.serialize_der().into());
+            let mut config = ServerConfig::builder_with_provider(Arc::new(
+                rustls::crypto::aws_lc_rs::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert.cert.der().clone()], key)
+            .unwrap();
+            config.alpn_protocols = vec![b"h2".to_vec()];
+            let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+
+            // Only the TLS handshake matters here: the server reports what it
+            // negotiated and hangs up without speaking gRPC, so the relay's own
+            // connect fails, and nothing checks it.
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = tokio::spawn(async move {
+                let (stream, _) = listener.accept().await.unwrap();
+                let stream = acceptor.accept(stream).await.unwrap();
+                let (_, connection) = stream.get_ref();
+                let group = connection
+                    .negotiated_key_exchange_group()
+                    .map(|group| group.name());
+                (group, connection.handshake_kind())
+            });
+
+            tokio::spawn(start_relay(format!("https://{address}"), Some(tls), None));
+
+            let (group, kind) = tokio::time::timeout(Duration::from_secs(5), server)
+                .await
+                .expect("no TLS handshake within 5s")
+                .unwrap();
+            assert_eq!(group, Some(NamedGroup::X25519MLKEM768));
+            assert_eq!(kind, Some(HandshakeKind::Full));
         }
     }
 }
