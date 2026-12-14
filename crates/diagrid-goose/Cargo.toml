@@ -25,7 +25,12 @@ log = "0.4"
 http = "1"
 hyper = { version = "1", features = ["server", "http2"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
-tonic = { version = "0.14", features = ["tls-ring", "tls-webpki-roots"] }
+# aws-lc-rs for post-quantum TLS; see `post_quantum_tls` in src/connect.rs.
+tonic = { version = "0.14", features = ["tls-aws-lc", "tls-webpki-roots"] }
+# `prefer-post-quantum` (which implies `aws_lc_rs`) makes X25519MLKEM768 the
+# first key exchange offered. tonic builds rustls without default features, so
+# without it here the hybrid would be allowed but not offered first.
+rustls = { version = "0.23", default-features = false, features = ["prefer-post-quantum"] }
 tower = { version = "0.5", features = ["util"] }
 
 [dev-dependencies]
@@ -34,4 +39,6 @@ axum = "0.8"
 # src/connect.rs tests: a token-checking gRPC server, over plaintext and over TLS.
 rcgen = "0.14"
 tokio-stream = { version = "0.1", features = ["net"] }
+# src/connect.rs tests: a bare TLS server that reports the key exchange used.
+tokio-rustls = { version = "0.26", default-features = false }
 tonic-health = "0.14"
