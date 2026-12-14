@@ -111,15 +111,17 @@ fn route(address: &str, token: Option<&str>) -> dapr::workflow::Result<Route> {
 fn post_quantum_tls() {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let post_quantum = rustls::crypto::CryptoProvider::get_default().is_some_and(|provider| {
+        // rustls sends a key share only for the first group, so a provider that
+        // lists X25519MLKEM768 later still lets the server pick classical.
         provider
             .kx_groups
-            .iter()
-            .any(|group| group.name() == rustls::NamedGroup::X25519MLKEM768)
+            .first()
+            .is_some_and(|group| group.name() == rustls::NamedGroup::X25519MLKEM768)
     });
     if !post_quantum {
         log::warn!(
-            "the installed rustls crypto provider has no X25519MLKEM768, so the \
-             relay's TLS uses classical key exchange only"
+            "the installed rustls crypto provider does not offer X25519MLKEM768 \
+             first, so the relay's TLS may use classical key exchange only"
         );
     }
 }
