@@ -99,6 +99,14 @@
 //! # Ok(())
 //! # }
 //! ```
+//!
+//! # Usage analytics
+//!
+//! [`register`] sends one anonymous usage report per process: crate name and
+//! version, operating system, CPU architecture and Rust compiler version.
+//! Set `DO_NOT_TRACK=1` to turn it off. The README's "Usage analytics"
+//! section lists everything that is and isn't sent, and the other ways to opt
+//! out.
 
 mod analytics;
 pub mod connect;
