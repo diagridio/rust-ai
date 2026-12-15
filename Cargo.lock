@@ -749,6 +749,7 @@ dependencies = [
  "dapr",
  "env_logger",
  "http",
+ "http-body-util",
  "hyper",
  "hyper-util",
  "log",
@@ -762,6 +763,7 @@ dependencies = [
  "tonic",
  "tonic-health",
  "tower",
+ "webpki-roots",
 ]
 
 [[package]]
