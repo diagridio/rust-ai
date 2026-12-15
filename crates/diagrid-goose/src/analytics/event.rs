@@ -24,14 +24,19 @@ pub(crate) fn sanitize(value: &str) -> String {
 
 /// Builds the event for this process.
 pub(crate) fn build_event() -> Event {
+    let mut meta = vec![
+        ("product", sanitize("diagrid-goose")),
+        ("version", sanitize(env!("CARGO_PKG_VERSION"))),
+        ("platform", sanitize(std::env::consts::OS)),
+        ("arch", sanitize(std::env::consts::ARCH)),
+    ];
+    // Captured by build.rs; left out entirely when the build did not set it.
+    if let Some(v) = option_env!("DIAGRID_RUSTC_VERSION") {
+        meta.push(("rustc", sanitize(v)));
+    }
     Event {
         activity_type: "crates_runtime",
-        meta: vec![
-            ("product", sanitize("diagrid-goose")),
-            ("version", sanitize(env!("CARGO_PKG_VERSION"))),
-            ("platform", sanitize(std::env::consts::OS)),
-            ("arch", sanitize(std::env::consts::ARCH)),
-        ],
+        meta,
     }
 }
 
@@ -55,6 +60,15 @@ mod tests {
         assert_eq!(value_of(&e, "version"), env!("CARGO_PKG_VERSION"));
         assert_eq!(value_of(&e, "platform"), std::env::consts::OS);
         assert_eq!(value_of(&e, "arch"), std::env::consts::ARCH);
+    }
+
+    #[test]
+    fn event_carries_the_rustc_version_when_available() {
+        let e = build_event();
+        match key_of(&e, "rustc") {
+            Some((_, v)) => assert!(v.chars().next().unwrap().is_ascii_digit(), "got {v}"),
+            None => panic!("build.rs did not set DIAGRID_RUSTC_VERSION"),
+        }
     }
 
     #[test]
