@@ -100,6 +100,7 @@
 //! # }
 //! ```
 
+mod analytics;
 pub mod connect;
 pub mod turn;
 pub mod workflow;
