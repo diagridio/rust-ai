@@ -112,26 +112,7 @@ pub(crate) fn gate_allows(env: &impl EnvSource) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
-
-    struct MapEnv(HashMap<String, String>);
-
-    impl EnvSource for MapEnv {
-        fn get(&self, key: &str) -> Option<String> {
-            self.0.get(key).cloned()
-        }
-    }
-
-    impl MapEnv {
-        fn with(mut self, k: &str, v: &str) -> Self {
-            self.0.insert(k.into(), v.into());
-            self
-        }
-    }
-
-    fn clean_env() -> MapEnv {
-        MapEnv(HashMap::new())
-    }
+    use crate::analytics::test_support::clean_env;
 
     #[test]
     fn is_truthy_accepts_the_siblings_vocabulary() {

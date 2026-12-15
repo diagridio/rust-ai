@@ -113,6 +113,9 @@ pub use workflow::{GooseWorkflowInput, GooseWorkflowOutput, ACTIVITY_NAME, WORKF
 
 /// Register the Goose workflow and its turn activity on a Dapr `Registry`.
 ///
+/// This also reports anonymous usage once per process, which can be turned off
+/// with `DO_NOT_TRACK=1`.
+///
 /// ```no_run
 /// # async fn run() -> anyhow::Result<()> {
 /// let mut client = diagrid_goose::workflow_client().await?;
@@ -121,6 +124,10 @@ pub use workflow::{GooseWorkflowInput, GooseWorkflowOutput, ACTIVITY_NAME, WORKF
 /// # }
 /// ```
 pub fn register(registry: &mut dapr::workflow::Registry) {
+    // Worker setup runs once and is never replayed. The workflow itself is
+    // replayed from history on every resume and must stay deterministic, so
+    // nothing like this may be moved into it.
+    analytics::report_once();
     registry.add_workflow(WORKFLOW_NAME, workflow::goose_workflow);
     registry.add_activity(ACTIVITY_NAME, workflow::run_goose_turn_activity);
 }
