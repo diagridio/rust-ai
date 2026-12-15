@@ -1,7 +1,9 @@
 //! Reports one anonymous usage event per process, from worker setup.
 //!
-//! The send is spawned and never awaited, so it cannot delay the caller. If
-//! the process exits first the event is simply lost, which is fine.
+//! The send runs on its own short-lived thread with its own small runtime, so
+//! it does not depend on the caller having a Tokio runtime and cannot delay
+//! the caller. The thread is never joined and process exit never waits for
+//! it. If the process exits first the event is simply lost, which is fine.
 
 use std::sync::Once;
 
@@ -19,30 +21,39 @@ pub(crate) fn report_once() {
 /// are all passed in.
 ///
 /// The gate is checked first, and the guard is only used up when an event is
-/// actually going to be sent. Outside a Tokio runtime there is nothing to
-/// spawn on, so it returns without sending and without using up the guard.
+/// actually going to be sent. The send happens on a detached thread. Failing
+/// to start the thread or its runtime is a silent no-op.
 fn report_once_with(env: &impl EnvSource, guard: &Once, destinations: Vec<Destination>) {
     if !gate_allows(env) {
         return;
     }
-    let Ok(handle) = tokio::runtime::Handle::try_current() else {
-        return;
-    };
     guard.call_once(|| {
         let event = build_event();
-        handle.spawn(async move {
-            for destination in &destinations {
-                send(destination, &event).await;
-            }
-        });
+        let _ = std::thread::Builder::new()
+            .name("diagrid-goose-usage".into())
+            .spawn(move || {
+                let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                else {
+                    return;
+                };
+                runtime.block_on(async {
+                    for destination in &destinations {
+                        send(destination, &event).await;
+                    }
+                });
+            });
     });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::analytics::test_support::{clean_env, recording_server, server_that_never_replies};
-    use std::time::Duration;
+    use crate::analytics::test_support::{
+        clean_env, recording_server, server_that_never_replies, Recorded, Server,
+    };
+    use std::time::{Duration, Instant};
 
     fn dest(base_url: String) -> Vec<Destination> {
         vec![Destination {
@@ -51,9 +62,22 @@ mod tests {
         }]
     }
 
-    /// Gives a spawned send time to arrive, so "nothing was sent" checks are meaningful.
+    /// Gives a send time to arrive, so "nothing was sent" checks are meaningful.
     async fn wait_for_quiet() {
         tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+
+    /// Polls until a request has been recorded, or three seconds pass.
+    async fn wait_for_request(server: &Server) -> Vec<Recorded> {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut got = Vec::new();
+        while got.is_empty() && Instant::now() < deadline {
+            got.extend(server.recorded().await);
+            if got.is_empty() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+        got
     }
 
     #[tokio::test]
@@ -63,8 +87,10 @@ mod tests {
         for _ in 0..5 {
             report_once_with(&clean_env(), &guard, dest(server.url("/data")));
         }
+        let mut got = wait_for_request(&server).await;
         wait_for_quiet().await;
-        assert_eq!(server.recorded().await.len(), 1);
+        got.extend(server.recorded().await);
+        assert_eq!(got.len(), 1);
     }
 
     #[tokio::test]
@@ -85,29 +111,39 @@ mod tests {
     async fn report_once_returns_immediately() {
         let server = server_that_never_replies().await;
         let guard = Once::new();
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         report_once_with(&clean_env(), &guard, dest(server.url("/data")));
-        assert!(start.elapsed() < Duration::from_millis(50));
+        assert!(start.elapsed() < Duration::from_millis(500));
     }
 
     #[test]
-    fn does_nothing_outside_a_runtime() {
+    fn sends_even_outside_a_tokio_runtime() {
+        // The server needs a runtime; the call under test is made outside it.
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(recording_server());
         let guard = Once::new();
-        report_once_with(
-            &clean_env(),
-            &guard,
-            dest("http://127.0.0.1:1/data".to_string()),
-        );
-        assert!(!guard.is_completed());
+        report_once_with(&clean_env(), &guard, dest(server.url("/data")));
+        assert!(guard.is_completed());
+        let got = rt.block_on(wait_for_request(&server));
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].path, "/data");
     }
 
     #[test]
     fn orchestrator_never_reports_usage() {
         // The orchestrator is replayed from history every time a workflow
         // resumes, so it has to stay deterministic: no network calls, however
-        // small. Usage reporting belongs in worker setup, never in this file.
-        let source = include_str!("../workflow.rs");
-        assert!(!source.contains("analytics"));
-        assert!(!source.contains("report_once"));
+        // small. Usage reporting is called from one place only, worker setup
+        // in lib.rs, and never from the orchestrator or the code it calls.
+        let lib = include_str!("../lib.rs");
+        assert_eq!(lib.matches("report_once(").count(), 1);
+        for source in [
+            include_str!("../workflow.rs"),
+            include_str!("../turn.rs"),
+            include_str!("../connect.rs"),
+        ] {
+            assert!(!source.contains("analytics"));
+            assert!(!source.contains("report_once"));
+        }
     }
 }

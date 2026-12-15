@@ -17,7 +17,7 @@ pub(crate) struct ProcessEnv;
 
 impl EnvSource for ProcessEnv {
     fn get(&self, key: &str) -> Option<String> {
-        std::env::var(key).ok()
+        std::env::var_os(key).map(|v| v.to_string_lossy().into_owned())
     }
 }
 
@@ -49,17 +49,28 @@ pub(crate) fn opted_out(env: &impl EnvSource) -> bool {
         .any(|k| truthy(env, k))
 }
 
+/// `CI` is set to many values by many systems (`true`, `1`, `woodpecker`, ...),
+/// so it counts unless it is empty or clearly says no.
+fn ci_variable_set(env: &impl EnvSource) -> bool {
+    env.get("CI").is_some_and(|v| {
+        !matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "" | "0" | "false" | "no" | "off"
+        )
+    })
+}
+
 pub(crate) fn running_in_ci(env: &impl EnvSource) -> bool {
-    [
-        "CI",
-        "GITHUB_ACTIONS",
-        "GITLAB_CI",
-        "CIRCLECI",
-        "TRAVIS",
-        "TF_BUILD",
-    ]
-    .iter()
-    .any(|k| truthy(env, k))
+    ci_variable_set(env)
+        || [
+            "GITHUB_ACTIONS",
+            "GITLAB_CI",
+            "CIRCLECI",
+            "TRAVIS",
+            "TF_BUILD",
+        ]
+        .iter()
+        .any(|k| truthy(env, k))
         || ["BUILDKITE", "JENKINS_URL"].iter().any(|k| present(env, k))
 }
 
@@ -81,7 +92,11 @@ fn endpoint_is_catalyst(endpoint: &str) -> bool {
         .ok()
         .and_then(|u| u.host().map(str::to_ascii_lowercase))
     {
-        Some(host) => host == "diagrid.io" || host.ends_with(".diagrid.io"),
+        Some(host) => {
+            // A fully qualified name may end in a dot.
+            let host = host.strip_suffix('.').unwrap_or(&host);
+            host == "diagrid.io" || host.ends_with(".diagrid.io")
+        }
         None => true,
     }
 }
@@ -115,7 +130,7 @@ mod tests {
     use crate::analytics::test_support::clean_env;
 
     #[test]
-    fn is_truthy_accepts_the_siblings_vocabulary() {
+    fn is_truthy_accepts_1_true_yes_on() {
         for v in ["1", "true", "TRUE", "yes", "on", " true "] {
             assert!(is_truthy(v));
         }
@@ -184,6 +199,27 @@ mod tests {
                 !gate_allows(&clean_env().with(v, "")),
                 "{v} presence is enough"
             );
+        }
+    }
+
+    #[test]
+    fn ci_counts_for_any_value_except_the_clear_no_values() {
+        assert!(!gate_allows(&clean_env().with("CI", "woodpecker")));
+        for v in ["false", "FALSE", "0", "no", "off", "", " false "] {
+            assert!(gate_allows(&clean_env().with("CI", v)), "CI={v:?}");
+        }
+    }
+
+    #[test]
+    fn endpoint_host_forms_are_classified() {
+        for (v, catalyst) in [
+            ("https://grpc.x.diagrid.io.:443", true),
+            ("diagrid.io", true),
+            ("https://GRPC.X.DIAGRID.IO", true),
+            ("foo.diagrid.io:443", true),
+            ("localhost:50001", false),
+        ] {
+            assert_eq!(endpoint_is_catalyst(v), catalyst, "{v}");
         }
     }
 

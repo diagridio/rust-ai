@@ -104,9 +104,11 @@
 //!
 //! [`register`] sends one anonymous usage report per process: crate name and
 //! version, operating system, CPU architecture and Rust compiler version.
-//! Set `DO_NOT_TRACK=1` to turn it off. The README's "Usage analytics"
+//! Set `DO_NOT_TRACK=1` to turn it off. The README's [Usage analytics][usage]
 //! section lists everything that is and isn't sent, and the other ways to opt
 //! out.
+//!
+//! [usage]: https://github.com/diagridio/rust-ai#usage-analytics
 
 mod analytics;
 pub mod connect;

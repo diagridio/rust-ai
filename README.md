@@ -162,9 +162,13 @@ The same app runs against a [Catalyst](https://www.diagrid.io/catalyst) project 
 
 It sends this at most once per process, when `diagrid_goose::register()` sets up the worker. It never sends anything from inside a workflow.
 
-It never sends prompts, session contents, file paths or hostnames, and the request has nothing that identifies you. As with any web request, the receiving service sees the request's source IP address.
+It never sends prompts, session contents, file paths or hostnames, and the request carries no personal or application data. As with any web request, the receiving service sees the request's source IP address, and Reo uses that address to infer the organisation and rough location the request came from. The data shows which versions and platforms are in use, and which organisations use the crate.
 
-Nothing is sent when `KUBERNETES_SERVICE_HOST` is set, when a CI environment is detected, or when the process is pointed at Diagrid Catalyst.
+Nothing is sent when any of these is the case:
+
+- `KUBERNETES_SERVICE_HOST` is set.
+- A CI environment is detected. `CI` counts unless it is empty or `false`, `0`, `no` or `off`. `GITHUB_ACTIONS`, `GITLAB_CI`, `CIRCLECI`, `TRAVIS` and `TF_BUILD` count when set to `1`, `true`, `yes` or `on`. `BUILDKITE` and `JENKINS_URL` count when set to anything.
+- The process is pointed at Diagrid Catalyst: `DAPR_API_TOKEN` is set, or `DAPR_GRPC_ENDPOINT` or `DAPR_HTTP_ENDPOINT` points at a `diagrid.io` host.
 
 The request is a single `GET` to `https://telemetry.diagrid.io/data`, made in the background with a 2-second limit. Failures are ignored. The service is operated for Diagrid by Reo; see the [Reo privacy policy](https://www.reo.dev/privacy-policy).
 

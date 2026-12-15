@@ -108,11 +108,17 @@ where
     T: hyper::rt::Read + hyper::rt::Write + Unpin + Send + 'static,
 {
     let (mut sender, connection) = hyper::client::conn::http1::handshake(io).await.ok()?;
-    tokio::spawn(async move {
-        let _ = connection.await;
-    });
-    sender.send_request(request).await.ok()?;
-    Some(())
+    // The connection is polled here, alongside the request, rather than in a
+    // detached task. Dropping this future (when the two-second limit passes)
+    // then drops the socket with it, so nothing outlives the limit.
+    let mut connection = std::pin::pin!(connection);
+    tokio::select! {
+        response = sender.send_request(request) => {
+            response.ok()?;
+            Some(())
+        }
+        _ = connection.as_mut() => None,
+    }
 }
 
 #[cfg(test)]
