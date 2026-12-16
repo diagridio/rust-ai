@@ -86,7 +86,7 @@ use diagrid_goose::{GooseWorkflowInput, GooseWorkflowOutput, WORKFLOW_NAME};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    // Connect to the sidecar (local Dapr or Catalyst), register the Goose
+    // Connect to the sidecar (local Dapr or Diagrid), register the Goose
     // workflow and its per-turn activity, and start serving them.
     let mut client = diagrid_goose::workflow_client().await?;
     diagrid_goose::register(client.registry_mut());
@@ -134,9 +134,9 @@ async fn main() -> anyhow::Result<()> {
 
 Run it next to a Dapr sidecar: `dapr run --app-id my-agent -- cargo run`. The state store `dapr init` sets up already works for Dapr Workflows; pass `--resources-path` to use your own components instead.
 
-### Run it on Diagrid Catalyst
+### Run it on Diagrid
 
-The same app runs against a [Catalyst](https://www.diagrid.io/catalyst) project with no code change: `diagrid dev run --project my-project --id my-agent -- cargo run` hands it the project's endpoint and API token. That is why the example connects with `diagrid_goose::workflow_client()` rather than `WorkflowClient::new()`. The Dapr Rust SDK (`dapr` 0.19.0) dials its sidecar in plaintext and sends no API token, which works for a local sidecar but not for Catalyst, whose endpoint needs TLS and the app's `DAPR_API_TOKEN` on every call. `workflow_client()` reads the same environment as `WorkflowClient::new()`, plus `DAPR_API_TOKEN`, and when the endpoint needs TLS (`https://` or `?tls=true`) or a token is set, it connects through an in-process loopback relay that adds them. Against a plain local sidecar it is exactly `WorkflowClient::new()`. Once the SDK handles TLS and the token itself, the relay goes away and this function keeps working.
+The same app runs against a [Diagrid](https://www.diagrid.io/catalyst) project with no code change: `diagrid dev run --project my-project --id my-agent -- cargo run` hands it the project's endpoint and API token. That is why the example connects with `diagrid_goose::workflow_client()` rather than `WorkflowClient::new()`. The Dapr Rust SDK (`dapr` 0.19.0) dials its sidecar in plaintext and sends no API token, which works for a local sidecar but not for Diagrid, whose endpoint needs TLS and the app's `DAPR_API_TOKEN` on every call. `workflow_client()` reads the same environment as `WorkflowClient::new()`, plus `DAPR_API_TOKEN`, and when the endpoint needs TLS (`https://` or `?tls=true`) or a token is set, it connects through an in-process loopback relay that adds them. Against a plain local sidecar it is exactly `WorkflowClient::new()`. Once the SDK handles TLS and the token itself, the relay goes away and this function keeps working.
 
 ### Good to know
 
