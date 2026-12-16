@@ -23,7 +23,7 @@ log = "0.4"
 # The relay in src/connect.rs, which gives the Dapr SDK's plaintext, token-less
 # connection the TLS and API token Catalyst requires.
 http = "1"
-hyper = { version = "1", features = ["server", "http2"] }
+hyper = { version = "1", features = ["server", "http2", "client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 # aws-lc-rs for post-quantum TLS; see `post_quantum_tls` in src/connect.rs.
 tonic = { version = "0.14", features = ["tls-aws-lc", "tls-webpki-roots"] }
@@ -32,6 +32,11 @@ tonic = { version = "0.14", features = ["tls-aws-lc", "tls-webpki-roots"] }
 # without it here the hybrid would be allowed but not offered first.
 rustls = { version = "0.23", default-features = false, features = ["prefer-post-quantum"] }
 tower = { version = "0.5", features = ["util"] }
+# The usage report in src/analytics/send.rs: a short HTTP/1.1 request over TLS,
+# using the same aws-lc-rs provider and the bundled web PKI roots tonic uses.
+tokio-rustls = { version = "0.26", default-features = false }
+webpki-roots = "1"
+http-body-util = "0.1"
 
 [dev-dependencies]
 env_logger = { workspace = true }
@@ -39,6 +44,4 @@ axum = "0.8"
 # src/connect.rs tests: a token-checking gRPC server, over plaintext and over TLS.
 rcgen = "0.14"
 tokio-stream = { version = "0.1", features = ["net"] }
-# src/connect.rs tests: a bare TLS server that reports the key exchange used.
-tokio-rustls = { version = "0.26", default-features = false }
 tonic-health = "0.14"

@@ -152,6 +152,34 @@ The same app runs against a [Diagrid](https://www.diagrid.io/catalyst) project w
 | [`goose_crash_recovery`](https://github.com/diagridio/rust-ai/blob/main/crates/diagrid-goose/examples/goose_crash_recovery.rs) | Self-checking crash test: the worker is killed in the middle of a turn, and a restart resumes it. Uses a built-in stand-in for the model, so no API key needed; takes two runs (steps in the file). |
 | [`crash_recovery`](https://github.com/diagridio/rust-ai/blob/main/crates/diagrid-goose/examples/crash_recovery.rs) | The same kind of crash test for a plain Dapr workflow, without Goose. |
 
+## Usage analytics
+
+`diagrid-goose` reports anonymous usage so we can see which versions and platforms are in use. It sends:
+
+- the crate name (`diagrid-goose`) and its version
+- your operating system and CPU architecture
+- the Rust compiler version the crate was built with
+
+It sends this at most once per process, when `diagrid_goose::register()` sets up the worker. It never sends anything from inside a workflow.
+
+It never sends prompts, session contents, file paths or hostnames, and the request carries no personal or application data. As with any web request, the receiving service sees the request's source IP address, and Reo uses that address to infer the organisation and rough location the request came from. The data shows which versions and platforms are in use, and which organisations use the crate.
+
+Nothing is sent when any of these is the case:
+
+- `KUBERNETES_SERVICE_HOST` is set.
+- A CI environment is detected. `CI` counts unless it is empty or `false`, `0`, `no` or `off`. `GITHUB_ACTIONS`, `GITLAB_CI`, `CIRCLECI`, `TRAVIS` and `TF_BUILD` count when set to `1`, `true`, `yes` or `on`. `BUILDKITE` and `JENKINS_URL` count when set to anything.
+- The process is pointed at Diagrid Catalyst: `DAPR_API_TOKEN` is set, or `DAPR_GRPC_ENDPOINT` or `DAPR_HTTP_ENDPOINT` points at a `diagrid.io` host.
+
+The request is a single `GET` to `https://telemetry.diagrid.io/data`, made in the background with a 2-second limit. Failures are ignored. The service is operated for Diagrid by Reo; see the [Reo privacy policy](https://www.reo.dev/privacy-policy).
+
+To turn it off, set any one of these to `1`:
+
+- `DO_NOT_TRACK`
+- `SCARF_NO_ANALYTICS`
+- `DIAGRID_NO_ANALYTICS`
+
+`true`, `yes` and `on` also work.
+
 ## Releasing
 
 1. Bump `version` in `[workspace.package]` in `Cargo.toml` (and refresh `Cargo.lock`), and merge it to `main`.
